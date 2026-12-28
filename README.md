@@ -22,7 +22,7 @@ The file holds no names of athletes and no PDF files.
 ## Import into OOSST
 
 1. Open a session in History and select **Share image**.
-2. Select the import button below **Comparison** and select `comparisons.json`.
+2. Click **Import results** and select `comparisons.json`.
 3. Select a result in the **Comparison** list.
 
 OOSST needs no internet connection for the import.
