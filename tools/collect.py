@@ -2,7 +2,9 @@
 """Collect competition results and write `comparisons.json` (format `oosst.comparisons.v1`).
 
 Use:  python3 -I tools/collect.py <work folder> <first year> <last year> <output file>
+      python3 -I tools/collect.py <work folder> update <file>
 
+The first form makes the file from the start. The second form adds new results to the file.
 The script reads the public result pages of the ISSF, one request each second.
 It keeps each page in the work folder, so that a second run asks only for new pages.
 The output holds scores only. It holds no names of athletes.
@@ -15,7 +17,7 @@ import sys
 import time
 import urllib.request
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 
 SITE = "https://www.issf-sports.org/competitions"
 AGENT = "Mozilla/5.0 (compatible; results-reader)"
@@ -70,6 +72,8 @@ DECIMAL = {"10m_air_rifle", "50m_rifle_prone"}
 # Events with a final: the record of the qualification has its own code.
 WITH_FINAL = {"10m_air_pistol", "10m_air_rifle", "25m_pistol", "25m_rapid_fire", "50m_rifle_3p"}
 MIN_ATHLETES = 5
+# An update reads a competition again until this number of days after its end, to get corrections.
+SETTLED_DAYS = 60
 NUMBER = re.compile(r"^(\d{1,4}(?:\.\d)?)(?:\s*-\s*\d+\s*x)?$")
 
 
@@ -307,24 +311,77 @@ def write(path, results):
         file.write(json.dumps(head, ensure_ascii=False)[:-1] + ',"results":[\n' + lines + "\n]}\n")
 
 
+def by_date(found):
+    """The competitions, the latest first."""
+    return sorted(found.items(), key=lambda x: (x[1]["dateFrom"], x[0]), reverse=True)
+
+
+def competition(work, cid, info):
+    """The results of all lists of a competition, by `id`."""
+    page = get(f"{SITE}/{cid}/results", f"{work}/c{cid}.html")
+    lists = {}
+    for key in dict.fromkeys(re.findall(r'"href":"/competitions/\d+/results/([^"]+)"', page)):
+        kind = classify(key)
+        if not kind:
+            continue
+        name = re.sub(r"[^A-Za-z0-9_.]", "-", key)
+        result = field(cid, info, key, kind, get(f"{SITE}/{cid}/results/{key}", f"{work}/{cid}_{name}.html"))
+        # The same event can have two lists: keep the longer one.
+        if result and len(result["scores_tenths"]) > len(lists.get(result["id"], {"scores_tenths": []})["scores_tenths"]):
+            lists[result["id"]] = result
+    return dict(sorted(lists.items(), key=lambda x: (ORDER.index(x[1]["discipline_id"]), "junior" in x[0], x[0])))
+
+
+def update(work, path):
+    """Add new results to the file. A result in the file can change, but it is never removed."""
+    with open(path, encoding="utf-8") as file:
+        old = {r["id"]: r for r in json.load(file)["results"]}
+    held = {int(m[1]) for r in old.values() if (m := re.search(r"/competitions/(\d+)/", r["source"]))}
+    today = date.today()
+    found = competitions(work, today.year - 1, today.year)
+    best = {r["id"]: r for r in records(get(f"{SITE}/records", f"{work}/records.html"))}
+    if not found or not best:
+        sys.exit("no competitions or no records found: the pages of the site have possibly changed")
+    settled = (today - timedelta(days=SETTLED_DAYS)).isoformat()
+    fields = {}
+    for cid, info in by_date(found):
+        if cid in held and info["dateTo"][:10] < settled:
+            continue
+        print("read", cid, info["name"], flush=True)
+        lists = competition(work, cid, info)
+        if cid in held and not lists:
+            sys.exit(f"no lists found for {cid}, but the file has some: the pages have possibly changed")
+        fields.update(lists)
+    for ident, r in fields.items():
+        if ident in old and len(r["scores_tenths"]) < 0.8 * len(old[ident]["scores_tenths"]):
+            sys.exit(f"{ident} has far fewer scores than before: compare the page with the file")
+    new = {**best, **fields}
+    # Records first, then the competitions of this run, then all other results in their present order.
+    merged = {i: new.get(i, r) for i, r in old.items() if r["kind"] == "record"}
+    merged.update(new)
+    for ident, r in old.items():
+        merged.setdefault(ident, r)
+    merged = dict(sorted(merged.items(), key=lambda x: x[1]["kind"] != "record"))
+    if merged == old:
+        print("no new results")
+        return
+    for ident in merged:
+        if merged[ident] != old.get(ident):
+            print("changed" if ident in old else "new", ident)
+    write(path, list(merged.values()))
+
+
 def main():
-    work, first, last, output = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+    work = sys.argv[1]
     os.makedirs(work, exist_ok=True)
+    if sys.argv[2] == "update":
+        update(work, sys.argv[3])
+        return
+    first, last, output = int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
     found = competitions(work, first, last)
     fields = {}
-    for cid, info in sorted(found.items(), key=lambda x: (x[1]["dateFrom"], x[0]), reverse=True):
-        page = get(f"{SITE}/{cid}/results", f"{work}/c{cid}.html")
-        lists = {}
-        for key in dict.fromkeys(re.findall(r'"href":"/competitions/\d+/results/([^"]+)"', page)):
-            kind = classify(key)
-            if not kind:
-                continue
-            name = re.sub(r"[^A-Za-z0-9_.]", "-", key)
-            result = field(cid, info, key, kind, get(f"{SITE}/{cid}/results/{key}", f"{work}/{cid}_{name}.html"))
-            # The same event can have two lists: keep the longer one.
-            if result and len(result["scores_tenths"]) > len(lists.get(result["id"], {"scores_tenths": []})["scores_tenths"]):
-                lists[result["id"]] = result
-        fields.update(sorted(lists.items(), key=lambda x: (ORDER.index(x[1]["discipline_id"]), "junior" in x[0], x[0])))
+    for cid, info in by_date(found):
+        fields.update(competition(work, cid, info))
     best = records(get(f"{SITE}/records", f"{work}/records.html"))
     write(output, best + list(fields.values()))
     print(len(found), "competitions,", len(best), "records,", len(fields), "lists,",

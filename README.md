@@ -5,8 +5,8 @@ OOSST can import the file and compare a training session with these results on t
 
 ## Content
 
-- 38 records: the present world and Olympic records of the qualification with 60 shots.
-- 678 lists of 82 competitions from 2016 to 2026, with 37 210 scores.
+- Records: the present world and Olympic records of the qualification with 60 shots.
+- More than 670 lists of more than 80 competitions since 2016, with more than 37 000 scores.
 - Competitions: Olympic Games, World Championships, World Cups, World Cup Finals, European Championships and Junior World Championships.
 - Disciplines: 10 m air pistol and air rifle, 25 m pistol, rapid fire pistol, standard pistol and centre fire pistol, 50 m pistol, 50 m rifle prone and 3 positions.
 
@@ -41,6 +41,17 @@ The format is `oosst.comparisons.v1`. Each result is on one line.
 | `scoring` | `integer` or `decimal` |
 | `scores_tenths` | The scores in tenths of a ring, the best first |
 | `source` | The page with the original list |
+
+## Updates
+
+A GitHub workflow looks for new results each Monday and commits them to `comparisons.json`.
+It reads only new competitions and competitions that ended less than 60 days ago. Older results stay as they are.
+To do the same on your computer, use an empty folder `work`:
+
+```
+python3 -I tools/collect.py work update comparisons.json
+python3 -I tools/check.py comparisons.json
+```
 
 ## Make the file again
 

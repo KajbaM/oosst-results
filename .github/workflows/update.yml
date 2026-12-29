@@ -1,0 +1,42 @@
+name: Update results
+
+on:
+  schedule:
+    # Each Monday. Competitions end some days before, and the minute avoids the busy full hour.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-results
+
+jobs:
+  update:
+    # A scheduled run in a fork would only add load to the ISSF site.
+    if: github.repository == 'KajbaM/oosst-results' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The pages hold names of athletes: keep them out of the checkout, caches and artifacts.
+      - name: Look for new results
+        run: python3 -I tools/collect.py "$RUNNER_TEMP/work" update comparisons.json
+
+      - name: Check the file
+        run: python3 -I tools/check.py comparisons.json
+
+      - name: Commit new results
+        run: |
+          if git diff --quiet -- comparisons.json; then
+            echo "No new results." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update results" -- comparisons.json
+          git push
+          git show --stat >> "$GITHUB_STEP_SUMMARY"
